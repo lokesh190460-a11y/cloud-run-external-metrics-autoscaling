@@ -181,3 +181,47 @@ Follow the steps below to set this up:
      --http-method=POST \
      --oidc-service-account-email="$SCHEDULER_SA_NAME@$PROJECT_ID.iam.gserviceaccount.com"
    ```
+# Appendix: GitHub Runner Scaler with GitHub App Authentication
+
+Instead of a Personal Access Token (`personalAccessToken`), the KEDA `github-runner` scaler can authenticate as a GitHub App using `appKey`. Store **only** the GitHub App's private key (`.pem` text) in a Secret Manager secret and pass it through `gcpSecretManager.secrets` with `parameter: appKey`, along with `applicationID` and `installationID` in the trigger metadata:
+
+```yaml
+apiVersion: crema/v1
+kind: CremaConfig
+metadata:
+  name: github-runner-app
+spec:
+  pollingInterval: 10
+  triggerAuthentications:
+    - metadata:
+        name: github-app-auth
+      spec:
+        gcpSecretManager:
+          secrets:
+            - parameter: appKey
+              id: github-app-pem
+              version: latest
+  scaledObjects:
+    - spec:
+        scaleTargetRef:
+          name: projects/PROJECT_ID/locations/REGION/workerpools/WORKER_POOL_NAME
+        minReplicaCount: 0
+        maxReplicaCount: 5
+        triggers:
+          - type: github-runner
+            name: github-runner-trigger
+            metadata:
+              owner: GITHUB_ORG
+              runnerScope: org
+              repos: REPO_NAME
+              labels: RUNNER_LABEL
+              applicationID: "123456"
+              installationID: "987654321"
+              targetWorkflowQueueLength: "1"
+            authenticationRef:
+              name: github-app-auth
+```
+
+Notes:
+- **Minimum GitHub App permissions for scaling:** `Actions: read` and `Metadata: read` (repository `Administration` is not required by the scaler).
+- **Rate limits:** Because CREMA creates and closes KEDA scalers per poll cycle, KEDA's in-memory ETag cache is not preserved across polls. Set `repos` (when possible) and tune `pollingInterval` so hourly calls stay within your GitHub App installation rate limit.
